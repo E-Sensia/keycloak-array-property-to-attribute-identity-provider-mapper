@@ -89,6 +89,6 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/src -v "$HOME/.cache/m2-docker
 ### Container
 
 To test a provider, set version of your provider (jar file) in .env file :
-```MAPPER_VERSION=1.0.0```
+```MAPPER_VERSION=1.1.0-esensia.1```
 
 Then launch a Keycloak instance in a Docker container ```docker compose --env-file .env up```

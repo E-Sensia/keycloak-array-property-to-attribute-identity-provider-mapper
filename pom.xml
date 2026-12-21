@@ -6,7 +6,7 @@
 
     <groupId>fr.ans.keycloak.broker.oidc.mappers</groupId>
     <artifactId>keycloak-array-property-to-attribute-identity-provider-mapper</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0-esensia.1</version>
 
     <properties>
         <!-- general settings -->
