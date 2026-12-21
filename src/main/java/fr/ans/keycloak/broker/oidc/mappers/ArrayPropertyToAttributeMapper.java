@@ -57,7 +57,8 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
                 + "pour descendre dans des listes imbriquées, ex: 'activities.numeroFinessSite' "
                 + "(chaque liste rencontrée est parcourue élément par élément). "
                 + "Plusieurs chemins possibles : ajouter une valeur par chemin ; leurs résultats sont réunis, "
-                + "sans doublon. Seuls les textes et les nombres sont retenus.");
+                + "sans doublon. Seuls les textes, nombres et booléens sont retenus, rognés des espaces "
+                + "(sauf mode historique : une seule propriété sans point, voir README).");
         jsonPropertyProperty.setType(ProviderConfigProperty.MULTIVALUED_STRING_TYPE);
         configProperties.add(jsonPropertyProperty);
 
@@ -173,7 +174,7 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
      * <p>
      * Mode historique : une seule propriété sans point ET valeur standard Keycloak non nulle. La boucle
      * est celle de la version 1.0.0 d'ANS, inchangée.
-     * Sinon : chemins pointés, plusieurs propriétés, repli sur le userinfo ; texte uniquement
+     * Sinon : chemins pointés, plusieurs propriétés, repli sur le userinfo ; texte uniquement, rogné
      * (nombres et booléens en texte), objets ignorés, valeurs vides ignorées, doublons retirés.
      */
     static List<String> extractValues(Object standardClaimValue, JsonNode userInfo,
@@ -197,8 +198,8 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
             for (JsonNode claimNode : claimNodes) {
                 for (JsonNode leaf : JsonPaths.walk(claimNode, property)) {
                     if (leaf.isTextual() || leaf.isNumber() || leaf.isBoolean()) {
-                        String text = leaf.asText();
-                        if (!text.isBlank()) {
+                        String text = leaf.asText().trim();
+                        if (!text.isEmpty()) {
                             result.add(text);
                         }
                     }

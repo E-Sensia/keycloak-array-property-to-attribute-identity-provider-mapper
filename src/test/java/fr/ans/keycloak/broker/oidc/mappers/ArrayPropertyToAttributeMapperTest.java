@@ -45,9 +45,10 @@ class ArrayPropertyToAttributeMapperTest {
         JsonNode doctor = fixture("doctor-five-activities.json");
         ObjectNode asString = MAPPER.createObjectNode();
         asString.put("SubjectRefPro", doctor.get("SubjectRefPro").toString());
-        assertEquals(
-                ArrayPropertyToAttributeMapper.extractValues(null, doctor, CLAIM, HUB),
-                ArrayPropertyToAttributeMapper.extractValues(null, asString, CLAIM, HUB));
+        List<String> expected = List.of("990000011", "990000021", "990000032", "990000043", "990000054",
+                "990000010", "990000050");
+        assertEquals(expected, ArrayPropertyToAttributeMapper.extractValues(null, doctor, CLAIM, HUB));
+        assertEquals(expected, ArrayPropertyToAttributeMapper.extractValues(null, asString, CLAIM, HUB));
     }
 
     @Test
@@ -89,5 +90,40 @@ class ArrayPropertyToAttributeMapperTest {
     void splitPropertiesTrimsAndDropsBlanks() {
         assertEquals(List.of("a.b", "c"), ArrayPropertyToAttributeMapper.splitProperties(" a.b ## ##c"));
         assertEquals(List.of("name"), ArrayPropertyToAttributeMapper.splitProperties("name"));
+    }
+
+    @Test
+    void valuesAreTrimmedAndDeduplicated() throws IOException {
+        JsonNode userInfo = MAPPER.readTree("{\"SubjectRefPro\":{\"exercices\":[{\"activities\":["
+                + "{\"numeroFinessSite\":\" 990000011 \",\"numeroFinessetablissementJuridique\":\"990000011\"}]}]}}");
+        assertEquals(List.of("990000011"),
+                ArrayPropertyToAttributeMapper.extractValues(null, userInfo, CLAIM, HUB));
+    }
+
+    @Test
+    void emptyActivitiesListGivesEmpty() throws IOException {
+        JsonNode userInfo = MAPPER.readTree("{\"SubjectRefPro\":{\"exercices\":[{\"activities\":[]}]}}");
+        assertEquals(List.of(), ArrayPropertyToAttributeMapper.extractValues(null, userInfo, CLAIM, HUB));
+    }
+
+    @Test
+    void invalidJsonStringGivesEmpty() throws IOException {
+        JsonNode userInfo = MAPPER.readTree("{\"SubjectRefPro\":\"{oops\"}");
+        assertEquals(List.of(), ArrayPropertyToAttributeMapper.extractValues(null, userInfo, CLAIM, HUB));
+    }
+
+    @Test
+    void nullUserInfoAndNullStandardGivesEmpty() {
+        assertEquals(List.of(), ArrayPropertyToAttributeMapper.extractValues(null, null, CLAIM, HUB));
+    }
+
+    @Test
+    void standardValueOnNewRulesPath() {
+        Object standard = List.of(
+                Map.of("activities", List.of(
+                        Map.of("numeroFinessSite", "990000011", "numeroFinessetablissementJuridique", "990000010"),
+                        Map.of("numeroFinessSite", "990000021", "numeroFinessetablissementJuridique", ""))));
+        assertEquals(List.of("990000011", "990000021", "990000010"),
+                ArrayPropertyToAttributeMapper.extractValues(standard, null, CLAIM, HUB));
     }
 }
