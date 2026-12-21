@@ -1,7 +1,9 @@
 package fr.ans.keycloak.broker.oidc.mappers;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.keycloak.broker.oidc.OIDCIdentityProvider;
 import org.keycloak.broker.oidc.mappers.AbstractClaimMapper;
 import org.keycloak.broker.oidc.KeycloakOIDCIdentityProviderFactory;
 import org.keycloak.broker.oidc.OIDCIdentityProviderFactory;
@@ -51,8 +53,12 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
         jsonPropertyProperty.setName(JSON_PROPERTY);
         jsonPropertyProperty.setLabel("Propriété à extraire");
         jsonPropertyProperty.setHelpText(
-                "Nom de la propriété à extraire de chaque objet du tableau, ex: 'name'.");
-        jsonPropertyProperty.setType(ProviderConfigProperty.STRING_TYPE);
+                "Propriété(s) à extraire de chaque objet du tableau, ex: 'name'. Notation pointée possible "
+                + "pour descendre dans des listes imbriquées, ex: 'activities.numeroFinessSite' "
+                + "(chaque liste rencontrée est parcourue élément par élément). "
+                + "Plusieurs chemins possibles : ajouter une valeur par chemin ; leurs résultats sont réunis, "
+                + "sans doublon. Seuls les textes et les nombres sont retenus.");
+        jsonPropertyProperty.setType(ProviderConfigProperty.MULTIVALUED_STRING_TYPE);
         configProperties.add(jsonPropertyProperty);
 
         ProviderConfigProperty attributeProperty = new ProviderConfigProperty();
@@ -133,19 +139,78 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
     }
 
     /**
-     * Récupère le claim brut (via le mécanisme standard de Keycloak, qui gère
-     * la notation pointée et va chercher dans access token / id token / userinfo),
-     * puis extrait la propriété demandée de chaque élément du tableau.
+     * Adaptateur Keycloak : rassemble les quatre arguments de {@link #extractValues(Object, JsonNode, String, List)}.
+     * Le claim brut vient du mécanisme standard de Keycloak (notation pointée, access token / id token / userinfo) ;
+     * le userinfo complet sert de repli quand ce mécanisme ne trouve rien.
      */
     private List<String> extractValues(IdentityProviderMapperModel mapperModel,
                                         BrokeredIdentityContext context) {
         Object rawClaimValue = getClaimValue(mapperModel, context);
-        String propertyName = mapperModel.getConfig().get(JSON_PROPERTY);
+        Object userInfo = context.getContextData().get(OIDCIdentityProvider.USER_INFO);
+        JsonNode userInfoNode = userInfo instanceof JsonNode ? (JsonNode) userInfo : null;
+        String claimPath = mapperModel.getConfig().get(CLAIM);
+        return extractValues(rawClaimValue, userInfoNode, claimPath,
+                splitProperties(mapperModel.getConfig().get(JSON_PROPERTY)));
+    }
 
-        List<String> result = new ArrayList<>();
-        if (rawClaimValue == null || propertyName == null || propertyName.trim().isEmpty()) {
-            return result;
+    /** Découpe la valeur stockée de jsonProperty sur "##", en retirant espaces et valeurs vides. */
+    static List<String> splitProperties(String stored) {
+        List<String> properties = new ArrayList<>();
+        if (stored == null) {
+            return properties;
         }
+        for (String part : stored.split("##")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                properties.add(trimmed);
+            }
+        }
+        return properties;
+    }
+
+    /**
+     * Calcule les valeurs de l'attribut.
+     * <p>
+     * Mode historique : une seule propriété sans point ET valeur standard Keycloak non nulle. La boucle
+     * est celle de la version 1.0.0 d'ANS, inchangée.
+     * Sinon : chemins pointés, plusieurs propriétés, repli sur le userinfo ; texte uniquement
+     * (nombres et booléens en texte), objets ignorés, valeurs vides ignorées, doublons retirés.
+     */
+    static List<String> extractValues(Object standardClaimValue, JsonNode userInfo,
+                                      String claimPath, List<String> properties) {
+        if (properties == null || properties.isEmpty()) {
+            return new ArrayList<>();
+        }
+        if (standardClaimValue != null && properties.size() == 1 && !properties.get(0).contains(".")) {
+            return legacyExtract(standardClaimValue, properties.get(0));
+        }
+
+        List<JsonNode> claimNodes = new ArrayList<>();
+        if (standardClaimValue != null) {
+            claimNodes.add(parseIfJsonText(OBJECT_MAPPER.valueToTree(standardClaimValue)));
+        } else if (claimPath != null && !claimPath.isBlank()) {
+            claimNodes = resolveClaim(userInfo, claimPath);
+        }
+
+        Set<String> result = new LinkedHashSet<>();
+        for (String property : properties) {
+            for (JsonNode claimNode : claimNodes) {
+                for (JsonNode leaf : JsonPaths.walk(claimNode, property)) {
+                    if (leaf.isTextual() || leaf.isNumber() || leaf.isBoolean()) {
+                        String text = leaf.asText();
+                        if (!text.isBlank()) {
+                            result.add(text);
+                        }
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
+    /** Boucle de la version 1.0.0 d'ANS, inchangée. */
+    private static List<String> legacyExtract(Object rawClaimValue, String propertyName) {
+        List<String> result = new ArrayList<>();
 
         // Normalise en JsonNode quel que soit le type renvoyé par Keycloak
         // (peut être List<Map>, JsonNode, tableau, etc. selon la provenance du claim)
@@ -166,5 +231,43 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
         }
 
         return result;
+    }
+
+    /**
+     * Suit le chemin du claim dans le userinfo, segment par segment, en entrant dans les tableaux
+     * et en lisant une fois le texte qui contient un objet ou un tableau JSON
+     * (le claim SubjectRefPro de Pro Santé Connect peut arriver sous forme de chaîne).
+     */
+    private static List<JsonNode> resolveClaim(JsonNode userInfo, String claimPath) {
+        List<JsonNode> current = new ArrayList<>();
+        if (userInfo == null) {
+            return current;
+        }
+        current.add(userInfo);
+        for (String segment : claimPath.split("\\.", -1)) {
+            List<JsonNode> next = new ArrayList<>();
+            for (JsonNode node : current) {
+                for (JsonNode found : JsonPaths.walk(node, segment)) {
+                    next.add(parseIfJsonText(found));
+                }
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    /** Un nœud texte qui contient un objet ou un tableau JSON est lu une fois ; sinon inchangé. */
+    private static JsonNode parseIfJsonText(JsonNode node) {
+        if (node != null && node.isTextual()) {
+            String text = node.asText().trim();
+            if (text.startsWith("{") || text.startsWith("[")) {
+                try {
+                    return OBJECT_MAPPER.readTree(text);
+                } catch (JsonProcessingException e) {
+                    return node;
+                }
+            }
+        }
+        return node;
     }
 }

@@ -29,6 +29,30 @@ Value = [ "value12", "value21" ]
 
 - Version `1.0.0` is compatible with Keycloak `26.X`.
 
+## Chemins imbriqués et propriétés multiples
+
+Cette version (fork E-Sensia) lit aussi les listes imbriquées, par exemple les numéros FINESS du claim
+Pro Santé Connect `SubjectRefPro.exercices[].activities[].numeroFinessSite`.
+
+- **Chemin pointé** : `activities.numeroFinessSite` descend dans l'objet ; chaque liste rencontrée est parcourue élément par élément.
+- **Propriétés multiples** : le champ `jsonProperty` accepte plusieurs valeurs (stockées séparées par `##`). Les résultats sont réunis, dans l'ordre des propriétés, puis des éléments.
+- **Repli sur le userinfo** : si Keycloak ne trouve pas le claim par son mécanisme standard, le mapper le cherche dans le userinfo. Un claim reçu sous forme de chaîne contenant du JSON est lu une fois.
+- **Règles de sortie** : texte uniquement ; les nombres et booléens deviennent du texte ; les objets sont ignorés ; les valeurs vides sont retirées ; les doublons sont retirés (la première occurrence est gardée).
+- **Mode historique** : avec une seule propriété sans point, et si Keycloak trouve le claim, le résultat est exactement celui de la version 1.0.0 d'ANS (valeurs vides et objets sérialisés conservés, doublons conservés).
+
+Identifiant du fournisseur et clés de configuration inchangés : `array-property-to-attribute-mapper`, `claim`, `jsonProperty`, `user.attribute`.
+
+### Exemple : hub Pro Santé Connect
+
+| Paramètre | Valeur |
+|---|---|
+| Claim | `SubjectRefPro.exercices` |
+| Propriété à extraire (deux valeurs) | `activities.numeroFinessSite` et `activities.numeroFinessetablissementJuridique` |
+| Attribut utilisateur cible | `psc_finess` |
+| Sync mode | `FORCE` |
+
+Résultat : tous les FINESS de site, puis les FINESS d'établissement juridique non vides, sans doublon, dans l'attribut multivalué `psc_finess`.
+
 ## Install
 
 As other [Keycloak SPI](https://www.keycloak.org/docs/latest/server_development/index.html#_implementing_spi),
@@ -52,6 +76,12 @@ Set up your mapper config :
 ### Build
 
 To build your local package, execute following command ```mvnw package```
+
+Sans Java installé, la même chose dans Docker (image `maven:3.9-eclipse-temurin-21`, fixée par son digest), tests compris :
+
+```
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/src -v "$HOME/.cache/m2-docker":/m2 -e MAVEN_CONFIG=/m2 -e HOME=/tmp -w /src maven@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 mvn -B -Dmaven.repo.local=/m2 verify
+```
 
 ### Container
 
