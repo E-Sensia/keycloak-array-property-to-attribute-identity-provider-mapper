@@ -31,7 +31,7 @@ Value = [ "value12", "value21" ]
 
 ## Chemins imbriqués et propriétés multiples
 
-Cette version (fork E-Sensia) lit aussi les listes imbriquées, par exemple les numéros FINESS du claim
+Le mapper lit aussi les listes imbriquées, par exemple les numéros FINESS du claim
 Pro Santé Connect `SubjectRefPro.exercices[].activities[].numeroFinessSite`.
 
 - **Chemin pointé** : `activities.numeroFinessSite` descend dans l'objet ; chaque liste rencontrée est parcourue élément par élément.
@@ -39,7 +39,7 @@ Pro Santé Connect `SubjectRefPro.exercices[].activities[].numeroFinessSite`.
 - **Repli sur le userinfo** : si Keycloak ne trouve pas le claim par son mécanisme standard, le mapper le cherche dans le userinfo. Un claim reçu sous forme de chaîne contenant du JSON est lu une fois.
 - **Limite** : dans le repli sur le userinfo, les points échappés (`\.`) dans un nom de claim ne sont pas gérés ; chaque point sépare deux niveaux.
 - **Règles de sortie** : texte uniquement, espaces de début et de fin retirés ; les nombres et booléens deviennent du texte ; les objets sont ignorés ; les valeurs vides sont retirées ; les doublons sont retirés (la première occurrence est gardée).
-- **Mode historique** : avec une seule propriété sans point, et si Keycloak trouve le claim, le résultat est exactement celui de la version 1.0.0 d'ANS (valeurs vides et objets sérialisés conservés, doublons conservés).
+- **Mode historique** : avec une seule propriété sans point, et si Keycloak trouve le claim, le résultat est exactement celui de la version 1.0.0 (valeurs vides et objets sérialisés conservés, doublons conservés).
 
 Identifiant du fournisseur et clés de configuration inchangés : `array-property-to-attribute-mapper`, `claim`, `jsonProperty`, `user.attribute`.
 
@@ -52,7 +52,7 @@ Identifiant du fournisseur et clés de configuration inchangés : `array-propert
 | Attribut utilisateur cible | `psc_finess` |
 | Sync mode | `FORCE` |
 
-Valeur stockée de `jsonProperty` (ce qu'il faut donner à Terraform dans `extra_config`) : `activities.numeroFinessSite##activities.numeroFinessetablissementJuridique`.
+Valeur stockée de `jsonProperty` (par exemple pour une configuration par l'API d'administration ou par Terraform) : `activities.numeroFinessSite##activities.numeroFinessetablissementJuridique`.
 
 Résultat : tous les FINESS de site, puis les FINESS d'établissement juridique non vides, sans doublon, dans l'attribut multivalué `psc_finess`.
 
