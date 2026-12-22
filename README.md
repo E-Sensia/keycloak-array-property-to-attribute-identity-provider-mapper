@@ -36,10 +36,11 @@ Pro Santé Connect `SubjectRefPro.exercices[].activities[].numeroFinessSite`.
 
 - **Chemin pointé** : `activities.numeroFinessSite` descend dans l'objet ; chaque liste rencontrée est parcourue élément par élément.
 - **Propriétés multiples** : le champ `jsonProperty` accepte plusieurs valeurs (stockées séparées par `##`). Les résultats sont réunis, dans l'ordre des propriétés, puis des éléments.
-- **Repli sur le userinfo** : si Keycloak ne trouve pas le claim par son mécanisme standard, le mapper le cherche dans le userinfo. Un claim reçu sous forme de chaîne contenant du JSON est lu une fois.
-- **Limite** : dans le repli sur le userinfo, les points échappés (`\.`) dans un nom de claim ne sont pas gérés ; chaque point sépare deux niveaux.
+- **Lecture du claim** : le claim est cherché dans l'access token, puis dans l'ID token, par le mécanisme standard de Keycloak. S'il n'y est pas, le mapper le cherche lui-même dans le userinfo, en entrant dans les listes. Un claim reçu sous forme de chaîne contenant du JSON est lu une fois.
+- **Pas de données personnelles dans le journal** : le mapper n'appelle pas la lecture du userinfo de Keycloak (`AbstractJsonUserAttributeMapper.getJsonValue`). Sur une liste d'objets, celle-ci écrit chaque objet dans le journal du serveur (niveau WARN), et le userinfo entier au niveau DEBUG : pour Pro Santé Connect, les noms, professions et lieux d'exercice des professionnels.
+- **Limite** : dans le userinfo, les points échappés (`\.`) et les index de tableau (`[0]`) dans un nom de claim ne sont pas gérés ; chaque point sépare deux niveaux et chaque liste est parcourue en entier.
 - **Règles de sortie** : texte uniquement, espaces de début et de fin retirés ; les nombres et booléens deviennent du texte ; les objets sont ignorés ; les valeurs vides sont retirées ; les doublons sont retirés (la première occurrence est gardée).
-- **Mode historique** : avec une seule propriété sans point, et si Keycloak trouve le claim, le résultat est exactement celui de la version 1.0.0 (valeurs vides et objets sérialisés conservés, doublons conservés).
+- **Mode historique** : avec une seule propriété sans point, le claim est lu comme dans la version 1.0.0 (access token, ID token, puis userinfo, tous par Keycloak) ; si Keycloak le trouve, le résultat est exactement celui de la version 1.0.0 (valeurs vides et objets sérialisés conservés, doublons conservés).
 
 Identifiant du fournisseur et clés de configuration inchangés : `array-property-to-attribute-mapper`, `claim`, `jsonProperty`, `user.attribute`.
 

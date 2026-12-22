@@ -9,12 +9,15 @@ import org.keycloak.broker.oidc.KeycloakOIDCIdentityProviderFactory;
 import org.keycloak.broker.oidc.OIDCIdentityProviderFactory;
 import org.keycloak.broker.provider.BrokeredIdentityContext;
 import org.keycloak.broker.provider.IdentityProviderMapper;
+import org.keycloak.jose.jws.JWSInput;
+import org.keycloak.jose.jws.JWSInputException;
 import org.keycloak.models.IdentityProviderMapperModel;
 import org.keycloak.models.IdentityProviderSyncMode;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.provider.ProviderConfigProperty;
+import org.keycloak.representations.JsonWebToken;
 
 import java.util.*;
 
@@ -141,17 +144,68 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
 
     /**
      * Adaptateur Keycloak : rassemble les quatre arguments de {@link #extractValues(Object, JsonNode, String, List)}.
-     * Le claim brut vient du mécanisme standard de Keycloak (notation pointée, access token / id token / userinfo) ;
-     * le userinfo complet sert de repli quand ce mécanisme ne trouve rien.
+     * <p>
+     * Mode historique (une seule propriété sans point) : le claim brut vient du mécanisme standard de Keycloak
+     * ({@link AbstractClaimMapper#getClaimValue(IdentityProviderMapperModel, BrokeredIdentityContext)} : access
+     * token, ID token, puis userinfo), comme dans la version 1.0.0.
+     * <p>
+     * Sinon : seuls les deux jetons validés sont lus par Keycloak ({@link #getTokenClaimValue}), puis le mapper
+     * parcourt lui-même le userinfo. Le dernier recours de Keycloak,
+     * {@code AbstractJsonUserAttributeMapper.getJsonValue}, n'est jamais appelé : il écrit dans le journal chaque
+     * objet d'une liste (WARN), par exemple tout un exercice Pro Santé Connect, et le userinfo entier (DEBUG).
      */
-    private List<String> extractValues(IdentityProviderMapperModel mapperModel,
-                                        BrokeredIdentityContext context) {
-        Object rawClaimValue = getClaimValue(mapperModel, context);
+    static List<String> extractValues(IdentityProviderMapperModel mapperModel,
+                                      BrokeredIdentityContext context) {
+        List<String> properties = splitProperties(mapperModel.getConfig().get(JSON_PROPERTY));
+        if (properties.isEmpty()) {
+            return new ArrayList<>();
+        }
+        String claimPath = mapperModel.getConfig().get(CLAIM);
+        Object rawClaimValue = isLegacy(properties)
+                ? getClaimValue(mapperModel, context)
+                : getTokenClaimValue(context, claimPath);
         Object userInfo = context.getContextData().get(OIDCIdentityProvider.USER_INFO);
         JsonNode userInfoNode = userInfo instanceof JsonNode ? (JsonNode) userInfo : null;
-        String claimPath = mapperModel.getConfig().get(CLAIM);
-        return extractValues(rawClaimValue, userInfoNode, claimPath,
-                splitProperties(mapperModel.getConfig().get(JSON_PROPERTY)));
+        return extractValues(rawClaimValue, userInfoNode, claimPath, properties);
+    }
+
+    /**
+     * Le claim lu dans l'access token validé, puis dans l'ID token validé, avec
+     * {@link AbstractClaimMapper#getClaimValue(JsonWebToken, String)} : les deux premières étapes de
+     * {@link AbstractClaimMapper#getClaimValue(BrokeredIdentityContext, String)}, sans la troisième (le userinfo).
+     * Un ID token reçu sous forme de texte est décodé comme Keycloak le fait ; illisible, il est ignoré.
+     *
+     * @return la valeur trouvée, ou {@code null} (claim absent des deux jetons, ou chemin vide)
+     */
+    static Object getTokenClaimValue(BrokeredIdentityContext context, String claimPath) {
+        if (claimPath == null || claimPath.isBlank()) {
+            return null;
+        }
+        Map<String, Object> data = context.getContextData();
+        Object accessToken = data.get(OIDCIdentityProvider.VALIDATED_ACCESS_TOKEN);
+        if (accessToken instanceof JsonWebToken) {
+            Object value = AbstractClaimMapper.getClaimValue((JsonWebToken) accessToken, claimPath);
+            if (value != null) {
+                return value;
+            }
+        }
+        Object rawIdToken = data.get(OIDCIdentityProvider.VALIDATED_ID_TOKEN);
+        JsonWebToken idToken = null;
+        if (rawIdToken instanceof JsonWebToken) {
+            idToken = (JsonWebToken) rawIdToken;
+        } else if (rawIdToken instanceof String) {
+            try {
+                idToken = new JWSInput((String) rawIdToken).readJsonContent(JsonWebToken.class);
+            } catch (JWSInputException e) {
+                return null;
+            }
+        }
+        return idToken == null ? null : AbstractClaimMapper.getClaimValue(idToken, claimPath);
+    }
+
+    /** Mode historique : une seule propriété, sans point. */
+    private static boolean isLegacy(List<String> properties) {
+        return properties.size() == 1 && !properties.get(0).contains(".");
     }
 
     /** Découpe la valeur stockée de jsonProperty sur "##", en retirant espaces et valeurs vides. */
@@ -174,15 +228,16 @@ public class ArrayPropertyToAttributeMapper extends AbstractClaimMapper implemen
      * <p>
      * Mode historique : une seule propriété sans point ET valeur standard Keycloak non nulle. La boucle
      * est celle de la version 1.0.0 d'ANS, inchangée.
-     * Sinon : chemins pointés, plusieurs propriétés, repli sur le userinfo ; texte uniquement, rogné
-     * (nombres et booléens en texte), objets ignorés, valeurs vides ignorées, doublons retirés.
+     * Sinon : chemins pointés, plusieurs propriétés ; la valeur des jetons si elle existe, sinon le claim
+     * cherché dans le userinfo ; texte uniquement, rogné (nombres et booléens en texte), objets ignorés,
+     * valeurs vides ignorées, doublons retirés.
      */
     static List<String> extractValues(Object standardClaimValue, JsonNode userInfo,
                                       String claimPath, List<String> properties) {
         if (properties == null || properties.isEmpty()) {
             return new ArrayList<>();
         }
-        if (standardClaimValue != null && properties.size() == 1 && !properties.get(0).contains(".")) {
+        if (standardClaimValue != null && isLegacy(properties)) {
             return legacyExtract(standardClaimValue, properties.get(0));
         }
 
